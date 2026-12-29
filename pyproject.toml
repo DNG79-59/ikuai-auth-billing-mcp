@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ikuai-auth-billing"
+version = "0.1.0"
+description = "Safe iKuai authentication and billing MCP with confirmed write boundaries"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+  "fastmcp>=2.0",
+  "httpx>=0.27",
+  "pydantic>=2.0",
+  "python-dotenv>=1.0",
+]
+
+[project.scripts]
+ikuai-auth-billing = "ikuai_auth_billing.server:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+  "asyncio: run an async test with the project's lightweight asyncio hook",
+]
