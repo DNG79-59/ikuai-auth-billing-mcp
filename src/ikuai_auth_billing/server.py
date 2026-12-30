@@ -161,6 +161,16 @@ def build_server():
         """返回计算出的固定地址池；不读取历史 CSV。"""
         return await tools.list_ip_pool()
 
+    @mcp.tool()
+    async def sync_inventory() -> dict:
+        """Read all account and package pages and persist only safe fields to SQLite."""
+        return await tools.sync_inventory()
+
+    @mcp.tool()
+    async def report_ip_conflicts() -> dict:
+        """Report duplicate, out of pool, and VPN dynamic group values."""
+        return await tools.report_ip_conflicts()
+
     return mcp
 
 

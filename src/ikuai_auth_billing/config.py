@@ -22,7 +22,8 @@ class Settings:
     ip_pool_end: str = "192.168.220.62"
     timeout_seconds: float = 10.0
     database_path: str | None = None
-    write_username_prefix: str | None = None
+    write_username_prefix: str | None = "mcp-test-20261229-"
+    allow_production_writes: bool = False
     fixed_ip_type: str | int | None = None
     verify_tls: bool = True
 
@@ -33,6 +34,18 @@ class Settings:
     @property
     def credentials_configured(self) -> bool:
         return bool(self.username and self.password)
+
+
+def _parse_strict_bool(name: str, value: str | None, *, default: bool = False) -> bool:
+    """Parse a boolean environment variable without accepting ambiguous values."""
+    if value is None:
+        return default
+    normalized = value.strip().lower()
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+    raise ConfigurationError(f"{name} 必须严格配置为 true 或 false")
 
 
 def load_settings(*, require_credentials: bool = False) -> Settings:
@@ -61,7 +74,14 @@ def load_settings(*, require_credentials: bool = False) -> Settings:
         ip_pool_start="192.168.220.2",
         ip_pool_end="192.168.220.62",
         database_path=os.getenv("IKUAI_DATABASE_PATH") or "ikuai_auth_billing.sqlite3",
-        write_username_prefix=os.getenv("IKUAI_WRITE_USERNAME_PREFIX") or "mcp-test-20261229-",
+        write_username_prefix=(
+            os.getenv("IKUAI_WRITE_USERNAME_PREFIX")
+            if os.getenv("IKUAI_WRITE_USERNAME_PREFIX") is not None
+            else "mcp-test-20261229-"
+        ),
+        allow_production_writes=_parse_strict_bool(
+            "IKUAI_ALLOW_PRODUCTION_WRITES", os.getenv("IKUAI_ALLOW_PRODUCTION_WRITES")
+        ),
         fixed_ip_type=os.getenv("IKUAI_FIXED_IP_TYPE") or None,
         verify_tls=os.getenv("IKUAI_TLS_VERIFY", "true").strip().lower() not in {"0", "false", "no"},
     )

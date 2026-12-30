@@ -9,8 +9,11 @@ from ikuai_auth_billing.storage import SQLiteStore
 from ikuai_auth_billing.tools_readonly import ReadOnlyTools
 
 
-def settings(db_path=None):
-    return Settings(base_url="http://192.0.2.1", username="operator", password="placeholder", database_path=db_path)
+def settings(db_path=None, *, allow_production_writes: bool = True):
+    return Settings(
+        base_url="http://192.0.2.1", username="operator", password="placeholder",
+        database_path=db_path, allow_production_writes=allow_production_writes,
+    )
 
 
 @pytest.mark.asyncio

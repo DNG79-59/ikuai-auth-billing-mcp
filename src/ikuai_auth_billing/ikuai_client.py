@@ -25,6 +25,11 @@ READ_ACTIONS: dict[str, dict[str, Any]] = {
         "limit": "0,20", "ORDER_BY": "", "ORDER": "", "FILTER2": "", "FILTER1": "",
     }}},
     "list_packages": {"payload": {"func_name": "ppp_package", "action": "show", "param": {"TYPE": "data"}}},
+    # Kept separate from list_packages so the established unpaged tool keeps
+    # its exact wire request while inventory sync can walk bounded pages.
+    "list_packages_page": {"payload": {"func_name": "ppp_package", "action": "show", "param": {
+        "TYPE": "data,total", "limit": "0,20", "ORDER_BY": "", "ORDER": "",
+    }}},
     "health_sysstat": {"payload": {"func_name": "sysstat", "action": "show", "param": {
         "TYPE": "verinfo,cpu,memory,stream,cputemp",
     }}},

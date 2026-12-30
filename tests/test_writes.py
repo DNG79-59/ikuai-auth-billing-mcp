@@ -12,8 +12,13 @@ BASE_URL = "http://192.0.2.1"
 PLACEHOLDER_PASSWORD = "<password-placeholder>"
 
 
-def settings():
-    return Settings(base_url=BASE_URL, username="operator", password="placeholder")
+def settings(*, allow_production_writes: bool = True):
+    return Settings(
+        base_url=BASE_URL,
+        username="operator",
+        password="placeholder",
+        allow_production_writes=allow_production_writes,
+    )
 
 
 @pytest.mark.asyncio

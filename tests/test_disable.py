@@ -11,8 +11,11 @@ from ikuai_auth_billing.tools_readonly import ReadOnlyTools
 BASE_URL = "http://192.0.2.1"
 
 
-def make_settings():
-    return Settings(base_url=BASE_URL, username="operator", password="placeholder")
+def make_settings(*, allow_production_writes: bool = True):
+    return Settings(
+        base_url=BASE_URL, username="operator", password="placeholder",
+        allow_production_writes=allow_production_writes,
+    )
 
 
 @pytest.mark.asyncio

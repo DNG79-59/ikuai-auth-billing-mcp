@@ -14,8 +14,14 @@ from ikuai_auth_billing.tools_readonly import ReadOnlyTools, filter_expiring_acc
 BASE_URL = "http://192.0.2.1"
 
 
-def make_settings() -> Settings:
-    return Settings(base_url=BASE_URL, username="operator", password="secret")
+def make_settings(*, allow_production_writes: bool = True, write_username_prefix: str | None = "mcp-test-20261229-") -> Settings:
+    return Settings(
+        base_url=BASE_URL,
+        username="operator",
+        password="secret",
+        allow_production_writes=allow_production_writes,
+        write_username_prefix=write_username_prefix,
+    )
 
 
 def make_client(handler):
@@ -304,7 +310,10 @@ async def test_health_timeout_is_safe_and_not_healthy():
 
 
 def test_only_confirmed_actions_are_registered():
-    assert set(READ_ACTIONS) == {"list_accounts", "list_online_users", "list_packages", "health_sysstat"}
+    assert set(READ_ACTIONS) == {
+        "list_accounts", "list_online_users", "list_packages", "list_packages_page",
+        "health_sysstat",
+    }
 
 
 def test_missing_credentials_is_safe(monkeypatch):

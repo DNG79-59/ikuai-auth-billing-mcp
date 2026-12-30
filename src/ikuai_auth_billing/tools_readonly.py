@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+import ipaddress
 import time
 from typing import Any
 from urllib.parse import urlsplit
@@ -31,9 +32,13 @@ SAFE_ACCOUNT_FIELDS = (
     "comment",
     "package",
     "package_id",
+    "packages",
     "packname",
     "feemoney",
     "cycle_days",
+    "ip_type",
+    "ip_mode",
+    "vpn_dynamic_group",
 )
 
 
@@ -137,13 +142,23 @@ class ReadOnlyTools:
             self.store.record_account(account)
 
     def _write_scope_error(self, username: str | None) -> dict[str, Any] | None:
+        """Apply the explicit production-write gate and test-prefix allowlist.
+
+        A configured prefix is always allowed.  Formal accounts require the
+        explicit production switch; an empty prefix never disables that gate.
+        """
         prefix = self.settings.write_username_prefix
-        if prefix and (not username or not username.startswith(prefix)):
-            return {
-                "status": "rejected", "reason": "test_account_scope",
-                "message": "当前联调只允许操作指定测试账号前缀",
-            }
-        return None
+        if username and prefix and username.startswith(prefix):
+            return None
+        if self.settings.allow_production_writes and username:
+            return None
+        return {
+            "status": "rejected", "reason": "test_account_scope",
+            "message": (
+                "当前仅允许测试账号前缀；正式账号写入需要显式开启 "
+                "IKUAI_ALLOW_PRODUCTION_WRITES=true"
+            ),
+        }
 
     async def _find_full_account_by_username(
         self, username: str,
@@ -390,6 +405,235 @@ class ReadOnlyTools:
             "accounts": accounts, "pages": self._MAX_ACCOUNT_PAGES,
         })
 
+    async def _all_inventory_accounts(self) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
+        """Read the complete raw account inventory without persisting it."""
+        accounts: list[dict[str, Any]] = []
+        offset = 0
+        expected_total: int | None = None
+        for page_number in range(self._MAX_ACCOUNT_PAGES):
+            result = await self.client.call_read(
+                "list_accounts", limit=self._ACCOUNT_PAGE_SIZE, offset=offset, _raw=True
+            )
+            if result.get("status") in {
+                "interface_action_pending", "ikuai_error", "transport_error",
+                "invalid_response", "authentication_error", "timeout",
+            }:
+                return None, redact_sensitive(result)
+            data = result.get("Data")
+            if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+                return None, {"status": "invalid_response", "operation": "sync_inventory",
+                               "message": "iKuai inventory account response is missing Data.data"}
+            total = data.get("total")
+            if total is not None and (isinstance(total, bool) or not isinstance(total, int) or total < 0):
+                return None, {"status": "invalid_response", "operation": "sync_inventory",
+                               "message": "iKuai inventory account total is invalid"}
+            if total is not None and expected_total is None:
+                expected_total = total
+            elif total is not None and expected_total != total:
+                return None, {"status": "partial", "operation": "sync_inventory",
+                               "message": "iKuai inventory account total changed during pagination"}
+            rows = [dict(row) for row in data["data"] if isinstance(row, dict)]
+            if not rows and expected_total is not None and expected_total > offset:
+                return None, {"status": "partial", "operation": "sync_inventory",
+                               "message": "iKuai inventory account page was empty before total"}
+            accounts.extend(rows)
+            next_offset = offset + len(rows)
+            if len(accounts) > self._MAX_ACCOUNT_RECORDS:
+                return None, {"status": "partial", "operation": "sync_inventory",
+                               "message": "iKuai inventory account count exceeded the safe limit"}
+            if expected_total is not None and next_offset >= expected_total:
+                return accounts, None
+            if expected_total is None and len(rows) < self._ACCOUNT_PAGE_SIZE:
+                return accounts, None
+            if next_offset <= offset:
+                return None, {"status": "partial", "operation": "sync_inventory",
+                               "message": "iKuai inventory account pagination did not advance"}
+            offset = next_offset
+        return None, {"status": "partial", "operation": "sync_inventory",
+                      "message": "iKuai inventory account pagination exceeded the safe limit"}
+
+    async def _all_inventory_packages(self) -> tuple[list[dict[str, Any]] | None, dict[str, Any] | None]:
+        """Read every package page without writing a partial result."""
+        packages: list[dict[str, Any]] = []
+        offset = 0
+        expected_total: int | None = None
+        for _ in range(self._MAX_ACCOUNT_PAGES):
+            result = await self.client.call_read(
+                "list_packages_page", limit=self._ACCOUNT_PAGE_SIZE, offset=offset, _raw=True
+            )
+            if result.get("status") in {
+                "interface_action_pending", "ikuai_error", "transport_error",
+                "invalid_response", "authentication_error", "timeout",
+            }:
+                return None, redact_sensitive(result)
+            data = result.get("Data")
+            if not isinstance(data, dict) or not isinstance(data.get("data"), list):
+                return None, {"status": "invalid_response", "operation": "sync_inventory",
+                               "message": "iKuai inventory package response is missing Data.data"}
+            total = data.get("total")
+            if total is not None:
+                if isinstance(total, bool) or not isinstance(total, int) or total < 0:
+                    return None, {"status": "invalid_response", "operation": "sync_inventory",
+                                   "message": "iKuai inventory package total is invalid"}
+                if expected_total is None:
+                    expected_total = total
+                elif expected_total != total:
+                    return None, {"status": "partial", "operation": "sync_inventory",
+                                   "message": "iKuai inventory package total changed during pagination"}
+            rows = [dict(row) for row in data["data"] if isinstance(row, dict)]
+            packages.extend(rows)
+            if len(packages) > self._MAX_ACCOUNT_RECORDS:
+                return None, {"status": "partial", "operation": "sync_inventory",
+                               "message": "iKuai inventory package count exceeded the safe limit"}
+            next_offset = offset + len(rows)
+            if expected_total is not None and next_offset >= expected_total:
+                return packages, None
+            if not rows or next_offset <= offset:
+                return packages, None
+            offset = next_offset
+        return None, {"status": "partial", "operation": "sync_inventory",
+                      "message": "iKuai inventory package pagination exceeded the safe limit"}
+
+    @staticmethod
+    def _inventory_account_summary(account: dict[str, Any]) -> dict[str, Any]:
+        disabled = ReadOnlyTools._is_disabled(account)
+        status = account.get("status", account.get("enabled"))
+        return {
+            "id": account.get("id"),
+            "username": account.get("username"),
+            "name": account.get("name"),
+            "ip_addr": account.get("ip_addr"),
+            "status": status,
+            "enabled": not disabled,
+            "state": "disabled" if disabled else "enabled",
+        }
+
+    @staticmethod
+    def _vpn_dynamic_group_fields(account: dict[str, Any]) -> list[dict[str, Any]]:
+        fields: list[dict[str, Any]] = []
+        for key, value in account.items():
+            if not isinstance(value, str) or not value.strip():
+                continue
+            normalized_key = str(key).casefold().replace("-", "_")
+            normalized_value = value.strip().casefold()
+            is_group = (
+                ("vpn" in normalized_value and ("dynamic" in normalized_value or "动态" in value))
+                or ("vpn" in normalized_key and ("group" in normalized_key or "dynamic" in normalized_key))
+                or value.strip() == "vpn动态组"
+            )
+            if is_group:
+                fields.append({"field": str(key), "value": value.strip()})
+        return fields
+
+    def _inventory_conflicts(self, accounts: list[dict[str, Any]]) -> dict[str, Any]:
+        pool = {entry.ip_address for entry in generate_ip_pool(
+            self.settings.ip_pool_start, self.settings.ip_pool_end
+        )}
+        by_ip: dict[str, list[dict[str, Any]]] = {}
+        out_of_pool: dict[str, list[dict[str, Any]]] = {}
+        vpn_dynamic_groups: list[dict[str, Any]] = []
+        for account in accounts:
+            ip_value = str(account.get("ip_addr") or "").strip()
+            try:
+                ip = str(ipaddress.ip_address(ip_value))
+            except ValueError:
+                ip = ""
+            summary = self._inventory_account_summary(account)
+            if ip:
+                if ip in pool:
+                    by_ip.setdefault(ip, []).append(summary)
+                else:
+                    out_of_pool.setdefault(ip, []).append(summary)
+            for field in self._vpn_dynamic_group_fields(account):
+                vpn_dynamic_groups.append({**summary, **field})
+
+        duplicate_ips = [
+            {"ip_address": ip, "accounts": rows,
+             "enabled_accounts": sum(1 for row in rows if row["enabled"]),
+             "disabled_accounts": sum(1 for row in rows if not row["enabled"])}
+            for ip, rows in sorted(by_ip.items()) if len(rows) > 1
+        ]
+        out_of_pool_ips = [
+            {"ip_address": ip, "accounts": rows,
+             "enabled_accounts": sum(1 for row in rows if row["enabled"]),
+             "disabled_accounts": sum(1 for row in rows if not row["enabled"])}
+            for ip, rows in sorted(out_of_pool.items())
+        ]
+        return {
+            "duplicate_ips": duplicate_ips,
+            "out_of_pool_ips": out_of_pool_ips,
+            "vpn_dynamic_groups": vpn_dynamic_groups,
+            "summary": {
+                "duplicate_ip_count": len(duplicate_ips),
+                "duplicate_account_count": sum(len(row["accounts"]) for row in duplicate_ips),
+                "out_of_pool_ip_count": len(out_of_pool_ips),
+                "out_of_pool_account_count": sum(len(row["accounts"]) for row in out_of_pool_ips),
+                "vpn_dynamic_group_field_count": len(vpn_dynamic_groups),
+                "enabled_conflict_accounts": sum(
+                    row["enabled_accounts"] for row in duplicate_ips + out_of_pool_ips
+                ),
+                "disabled_conflict_accounts": sum(
+                    row["disabled_accounts"] for row in duplicate_ips + out_of_pool_ips
+                ),
+            },
+        }
+
+    async def sync_inventory(self) -> dict[str, Any]:
+        """Synchronize safe inventory fields into SQLite in one local transaction."""
+        accounts, account_error = await self._all_inventory_accounts()
+        if account_error is not None or accounts is None:
+            return {
+                "status": "failed", "operation": "sync_inventory",
+                "reason": "inventory_read_failed",
+                "detail": {"status": account_error.get("status")} if account_error else {},
+            }
+        packages, package_error = await self._all_inventory_packages()
+        if package_error is not None or packages is None:
+            return {
+                "status": "failed", "operation": "sync_inventory",
+                "reason": "inventory_read_failed",
+                "detail": {"status": package_error.get("status")} if package_error else {},
+            }
+        conflicts = self._inventory_conflicts(accounts)
+        try:
+            counts = self.store.sync_inventory(
+                accounts=accounts,
+                packages=packages,
+                pool_addresses=[entry.ip_address for entry in generate_ip_pool(
+                    self.settings.ip_pool_start, self.settings.ip_pool_end
+                )],
+            )
+        except Exception:
+            return {
+                "status": "failed", "operation": "sync_inventory",
+                "reason": "local_transaction_failed",
+                "message": "inventory synchronization was rolled back",
+            }
+        return redact_sensitive({
+            "status": "ok", "operation": "sync_inventory",
+            "accounts": len(accounts), "packages": len(packages),
+            "persons": counts.get("persons", 0), "ip_pool": {
+                "allocated": counts.get("allocated", 0),
+                "available": counts.get("available", 0),
+            },
+            "conflicts": conflicts,
+        })
+
+    async def report_ip_conflicts(self) -> dict[str, Any]:
+        """Report current remote IP anomalies without changing remote or local state."""
+        accounts, error = await self._all_inventory_accounts()
+        if error is not None or accounts is None:
+            return {
+                "status": "failed", "operation": "report_ip_conflicts",
+                "reason": "inventory_read_failed",
+                "detail": {"status": error.get("status")} if error else {},
+            }
+        conflicts = self._inventory_conflicts(accounts)
+        return redact_sensitive({
+            "status": "ok", "operation": "report_ip_conflicts",
+            "accounts": len(accounts), "conflicts": conflicts,
+        })
+
     async def get_account(
         self, username: str | None = None, *, name: str | None = None,
         limit: int | None = None, offset: int = 0
@@ -479,6 +723,10 @@ class ReadOnlyTools:
             )
         except ValidationError as exc:
             return {"status": "validation_error", "message": "开户参数校验失败", "errors": exc.errors(include_url=False)}
+        scope_error = self._write_scope_error(request.username)
+        if scope_error is not None:
+            scope_error.update({"operation": "prepare_open_account"})
+            return scope_error
         page = await self._all_accounts()
         if page.get("status") not in {"ok", "partial"}:
             return page
@@ -595,6 +843,10 @@ class ReadOnlyTools:
                 "candidates": safe_account_summaries(matches),
             })
         account = matches[0]
+        scope_error = self._write_scope_error(str(account.get("username")) if account.get("username") else None)
+        if scope_error is not None:
+            scope_error.update({"operation": "prepare_disable_account"})
+            return scope_error
         account_id = self._account_id(account)
         if account_id is None or account.get("username") is None or account.get("name") is None:
             return {
@@ -625,6 +877,10 @@ class ReadOnlyTools:
             return {"status": "conflict", "message": "preview_id 无效、已使用或已过期", "operation": "confirm_disable_account"}
         account_id = identity["id"]
         execution_id = uuid4().hex
+        scope_error = self._write_scope_error(str(identity.get("username")))
+        if scope_error is not None:
+            scope_error.update({"operation": "confirm_disable_account", "execution_id": execution_id})
+            return scope_error
         if account_id in self._in_flight_disable_ids:
             return {"status": "conflict", "message": "该账号正在执行停用", "operation": "confirm_disable_account", "execution_id": execution_id}
         self._in_flight_disable_ids.add(account_id)
@@ -675,6 +931,10 @@ class ReadOnlyTools:
             return {"status": "conflict", "message": "preview_id 无效、已使用或已过期", "operation": "confirm_open_account"}
         execution_id = uuid4().hex
         username = request.username
+        scope_error = self._write_scope_error(username)
+        if scope_error is not None:
+            scope_error.update({"operation": "confirm_open_account", "execution_id": execution_id})
+            return scope_error
         if username in self._completed_usernames or username in self._in_flight_usernames:
             return {"status": "conflict", "reason": "username_already_confirmed", "message": "该 username 已确认或正在执行，拒绝重复开户", "username": username, "execution_id": execution_id}
         self._in_flight_usernames.add(username)

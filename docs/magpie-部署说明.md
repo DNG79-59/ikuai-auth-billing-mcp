@@ -30,7 +30,10 @@ IKUAI_PASSWORD=<iKuai 管理密码>
 IKUAI_TLS_VERIFY=false
 IKUAI_FIXED_IP_TYPE=0
 IKUAI_WRITE_USERNAME_PREFIX=mcp-test-20261229-
+IKUAI_ALLOW_PRODUCTION_WRITES=false
 ```
+
+`IKUAI_ALLOW_PRODUCTION_WRITES` 默认是 `false`，仅接受严格的 `true` 或 `false`。测试前缀账号在 false 时仍可写；非前缀正式账号只有显式设置为 `true` 才会进入写入流程。清空 `IKUAI_WRITE_USERNAME_PREFIX` 不能绕过 false。启用前必须复核目标身份、变更内容、回滚/人工核查方案和审计风险；开启后仍保留 prepare/confirm、身份复核、allowlist、审计及写后回读。
 
 `IKUAI_TLS_VERIFY=false` 是因为当前内网 iKuai 证书按 IP 访问时无法通过主机名校验。只应在受控内网使用，不要因此把服务暴露到公网。
 
@@ -46,6 +49,19 @@ Magpie 通过 iKuai 登录会话实测：
 - 目标 iKuai 账号总数：1666。
 - 初始化同步已写入本地 SQLite。
 
+## 存量同步与冲突报告
+
+MCP 新增两个只读工具：
+
+- sync_inventory：使用已登录的 iKuai 会话分页读取全部账号和套餐，安全字段在一个 SQLite 事务中同步到 persons、accounts、packages，幂等更新固定 IP 池的 allocated/available 状态。
+- report_ip_conflicts：分页读取账号并报告重复 IP、池外真实 IPv4、vpn动态组字段，同时区分启用和停用账号；工具本身不写 SQLite。
+
+同步失败会回滚本地事务。两个工具都只调用 iKuai 只读 show 动作，不调用 confirm 或 iKuai 写接口。重复 IP、池外地址不会被自动释放或重分配；池内账号 IP 发生正常变更时，旧地址可变为 available，新地址变为 allocated。
+
+同步字段使用 allowlist，密码、Token、Cookie、Authorization、登录 payload 和 pppuser.csv 都不会保存或输出。生产开关继续保持：
+
+    IKUAI_ALLOW_PRODUCTION_WRITES=false
+
 ## 本地数据库
 
 默认数据库：
@@ -59,11 +75,12 @@ ikuai_auth_billing.sqlite3
 ## 安全限制
 
 - 目标地址固定为 `192.168.216.1`。
-- 写操作默认只允许 `mcp-test-20261229-` 前缀账号。
+- 写操作默认只允许 `mcp-test-20261229-` 前缀账号；正式账号必须显式开启 `IKUAI_ALLOW_PRODUCTION_WRITES=true`。
 - confirm 操作才会执行写入。
 - 未确认动作返回 `interface_action_pending`。
 - 不读取或复制 `pppuser.csv`。
 - 不输出密码、Token、Cookie 或登录 payload。
+- 存量同步失败必须保持 SQLite 原状态；先查看 report_ip_conflicts，再人工处理冲突。
 
 ## 生效方式
 

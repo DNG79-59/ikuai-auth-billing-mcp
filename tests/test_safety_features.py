@@ -12,8 +12,14 @@ from ikuai_auth_billing.tools_readonly import ReadOnlyTools
 BASE_URL = "http://192.0.2.1"
 
 
-def settings():
-    return Settings(base_url=BASE_URL, username="operator", password="placeholder")
+def settings(*, allow_production_writes: bool = True, write_username_prefix: str | None = "mcp-test-20261229-"):
+    return Settings(
+        base_url=BASE_URL,
+        username="operator",
+        password="placeholder",
+        allow_production_writes=allow_production_writes,
+        write_username_prefix=write_username_prefix,
+    )
 
 
 def test_only_configured_test_prefix_is_allowed_for_real_write_workflows():
@@ -22,10 +28,84 @@ def test_only_configured_test_prefix_is_allowed_for_real_write_workflows():
         write_username_prefix="mcp-test-20261229-",
     )
     assert scoped.write_username_prefix == "mcp-test-20261229-"
+    assert scoped.allow_production_writes is False
 
 
 def client_for(handler):
     return IKuaiClient(settings(), transport=httpx.MockTransport(handler))
+
+
+def test_production_write_gate_is_explicit_and_prefix_remains_allowed():
+    default_tools = ReadOnlyTools(settings(allow_production_writes=False))
+    try:
+        assert default_tools._write_scope_error("alice") is not None
+        assert default_tools._write_scope_error("mcp-test-20261229-01") is None
+    finally:
+        default_tools.store.close()
+
+    enabled_tools = ReadOnlyTools(settings(allow_production_writes=True))
+    try:
+        assert enabled_tools._write_scope_error("alice") is None
+    finally:
+        enabled_tools.store.close()
+
+    empty_prefix_tools = ReadOnlyTools(
+        settings(allow_production_writes=False, write_username_prefix="")
+    )
+    try:
+        assert empty_prefix_tools._write_scope_error("alice") is not None
+    finally:
+        empty_prefix_tools.store.close()
+
+
+def test_load_settings_parses_production_write_switch_strictly(monkeypatch):
+    monkeypatch.setenv("IKUAI_BASE_URL", "https://192.168.216.1")
+    monkeypatch.delenv("IKUAI_ALLOW_PRODUCTION_WRITES", raising=False)
+    assert load_settings().allow_production_writes is False
+    monkeypatch.setenv("IKUAI_ALLOW_PRODUCTION_WRITES", "true")
+    assert load_settings().allow_production_writes is True
+    monkeypatch.setenv("IKUAI_ALLOW_PRODUCTION_WRITES", "false")
+    assert load_settings().allow_production_writes is False
+    monkeypatch.setenv("IKUAI_ALLOW_PRODUCTION_WRITES", "yes")
+    with pytest.raises(ConfigurationError, match="true 或 false"):
+        load_settings()
+
+
+@pytest.mark.asyncio
+async def test_write_scope_applies_to_real_prepare_paths_without_writes():
+    calls = []
+
+    async def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={"Result": 30000, "Data": {"total": 0, "data": []}})
+
+    default_tools = ReadOnlyTools(settings(allow_production_writes=False), client_for(handler))
+    try:
+        rejected = await default_tools.prepare_open_account("Alice", "alice")
+        test_preview = await default_tools.prepare_open_account(
+            "Test", "mcp-test-20261229-01", password="placeholder", ip_mode="fixed",
+            fixed_ip="192.168.220.2",
+        )
+    finally:
+        await default_tools.close()
+    assert rejected["status"] == "rejected"
+    assert test_preview["status"] == "preview"
+
+    enabled_tools = ReadOnlyTools(settings(allow_production_writes=True), client_for(handler))
+    try:
+        production_preview = await enabled_tools.prepare_open_account("Alice", "alice")
+    finally:
+        await enabled_tools.close()
+    assert production_preview["status"] == "preview"
+
+    empty_prefix_tools = ReadOnlyTools(
+        settings(allow_production_writes=False, write_username_prefix=""), client_for(handler)
+    )
+    try:
+        empty_prefix_rejected = await empty_prefix_tools.prepare_open_account("Alice", "alice")
+    finally:
+        await empty_prefix_tools.close()
+    assert empty_prefix_rejected["status"] == "rejected"
 
 
 def full_editable_account():
@@ -195,7 +275,8 @@ def test_mcp_registers_new_tools_without_needing_runtime_credentials(monkeypatch
     names = {tool.name for tool in asyncio.run(server.list_tools())}
     assert {"list_accounts", "get_account_by_name", "prepare_renew_account",
             "confirm_renew_account", "prepare_change_password",
-            "confirm_change_password", "prepare_allocate_fixed_ip"} <= names
+            "confirm_change_password", "prepare_allocate_fixed_ip",
+            "sync_inventory", "report_ip_conflicts"} <= names
 
 
 @pytest.mark.asyncio

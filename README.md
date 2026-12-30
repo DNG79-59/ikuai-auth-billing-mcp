@@ -1,4 +1,4 @@
-# iKuai 认证计费 MCP
+﻿# iKuai 认证计费 MCP
 
 面向 iKuai 认证计费日常操作的 MCP。唯一目标设备是：
 
@@ -13,7 +13,7 @@ MCP 不读取、复制或输出 `pppuser.csv`，不把密码、Token、Cookie �
 当前版本已经完成并通过：
 
 ```text
-61 passed
+69 passed
 compileall passed
 ```
 
@@ -33,11 +33,13 @@ Magpie/Codex 的真实只读验证已通过：
 - 动态地址池 → 固定 IP
 - 固定 IP 写后回读
 
-生产账号写权限仍受测试前缀限制，默认只允许：
+生产账号写权限默认关闭，测试前缀账号默认只允许：
 
 ```text
 mcp-test-20261229-
 ```
+
+正式账号仅在 `IKUAI_ALLOW_PRODUCTION_WRITES=true` 时允许进入写入流程；即使开启，仍必须经过 prepare/confirm、身份复核、精确 allowlist、审计和写后回读。清空 `IKUAI_WRITE_USERNAME_PREFIX` 不是开关，开关为 false 时仍拒绝非测试账号。启用前必须确认目标账号、变更内容、回滚/人工核查方案和审计要求，避免误操作真实账号。
 
 ## 安装与运行
 
@@ -55,6 +57,8 @@ IKUAI_USERNAME=<iKuai 管理用户名>
 IKUAI_PASSWORD=<iKuai 管理密码>
 IKUAI_TLS_VERIFY=false
 IKUAI_WRITE_USERNAME_PREFIX=mcp-test-20261229-
+# 默认 false；正式账号写入前必须显式改为 true，并完成风险复核
+IKUAI_ALLOW_PRODUCTION_WRITES=false
 IKUAI_FIXED_IP_TYPE=0
 IKUAI_DATABASE_PATH=<可选的 SQLite 绝对路径>
 PYTHONPATH=<项目的 src 目录>
@@ -97,6 +101,8 @@ list_expiring_accounts
 list_online_users
 list_packages
 list_ip_pool
+sync_inventory
+report_ip_conflicts
 ```
 
 账号查询支持跨页，并包含已停用账号。姓名多匹配返回 `ambiguous`，不会自动挑选账号。账号结果只返回安全摘要，不包含密码字段。
@@ -156,6 +162,14 @@ confirm_convert_dynamic_to_fixed
 
 ## 存量同步
 
+### MCP 工具
+
+sync_inventory 使用当前 iKuai 认证会话，分页读取目标设备的全部账号和套餐，并在一个 SQLite 事务中更新 persons、accounts、packages 以及固定 IP 池状态。远端只调用只读 show 动作，不调用 confirm 或任何 iKuai 写接口。读取失败或本地事务失败都会回滚，不留下半次同步结果。
+
+report_ip_conflicts 重新分页读取账号并只返回报告，不写 SQLite。报告分为重复 IP、池外真实 IPv4 和 vpn动态组字段，并为每条账号记录返回 enabled 布尔值与 state（enabled/disabled）。重复 IP 和池外地址不会被自动释放、回收或重分配。
+
+同步只保留账号、人员和套餐的安全字段。密码、Token、Cookie、Authorization、原始登录载荷和其他未列入 allowlist 的字段不会写入 SQLite。
+
 已执行一次只读初始化同步，数据库位置：
 
 ```text
@@ -178,6 +192,8 @@ ikuai_auth_billing.sqlite3
 
 - 5 组真实 IP 重复，包括启用/停用混合情况；
 - 15 个池外真实 IP；
+
+同步会幂等更新固定池中可确认的 allocated/available 状态；账号 IP 从一个池内地址变更到另一个池内地址时，旧地址可恢复为 available，新地址标记为 allocated。冲突和池外真实地址只报告，不自动释放或修复。在人工确认冲突前，不要开放自动回收或重分配这些地址。
 - `vpn动态组` 是地址组字段，不是 IP，不纳入固定 IP 冲突处理。
 
 在人工确认冲突前，不要开放自动回收或重分配这些地址。
@@ -187,7 +203,9 @@ ikuai_auth_billing.sqlite3
 - 写动作严格 allowlist，禁止任意 `func_name/action` 透传。
 - 所有写操作必须二次确认、身份复核、审计和回读验证。
 - 未确认动作不猜测成功，返回 `interface_action_pending`。
-- 运行时默认限制写入测试账号前缀。
+- 运行时默认仅允许写入测试账号前缀；正式账号必须显式设置 `IKUAI_ALLOW_PRODUCTION_WRITES=true`。
+- `IKUAI_ALLOW_PRODUCTION_WRITES` 仅接受严格的 `true`/`false`，默认 `false`；清空测试前缀不能绕过关闭状态。
+- 启用正式账号写入前必须完成目标身份、变更内容、回滚/人工核查和审计风险复核。
 - 不读取或复制 CSV。
 - 不输出密码、Token、Cookie、Authorization 或登录 payload。
 
@@ -198,4 +216,4 @@ PYTHONPATH=src python -m pytest -vv tests
 python -m compileall -q src tests
 ```
 
-默认测试使用 MockTransport，不修改真实账号。真实联调只允许使用隔离测试账号。
+默认测试使用 MockTransport，不修改真实账号。当前测试为 69 项，覆盖同步分页、重复同步、IP 变更、重复/池外 IP、vpn 动态组、停用账号、失败回滚和无密码落盘。真实联调只允许使用隔离测试账号。

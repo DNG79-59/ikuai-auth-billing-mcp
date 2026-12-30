@@ -1,4 +1,4 @@
-# iKuai 认证计费 MCP：Herder 交接说明
+﻿# iKuai 认证计费 MCP：Herder 交接说明
 
 ## 目标
 
@@ -9,6 +9,8 @@
 ```text
 mcp-test-20261229-
 ```
+
+正式账号写入由 `IKUAI_ALLOW_PRODUCTION_WRITES` 显式控制，默认值为 `false`，仅接受严格的 `true`/`false`。设置为 `true` 也不会绕过 prepare/confirm、身份复核、allowlist、审计和写后回读。清空 `IKUAI_WRITE_USERNAME_PREFIX` 不能作为开关：当该变量为空且开关为 false 时，非测试账号仍必须拒绝。启用前要完成目标账号、变更内容、回滚/人工核查和审计风险复核。
 
 ## 已完成能力
 
@@ -55,6 +57,15 @@ mcp-test-20261229-
 - 指定地址范围、占用、保留和禁用校验。
 - 动态转固定 prepare/confirm。
 - 写后回读验证。
+
+### 存量同步工具
+
+- sync_inventory 使用现有认证会话分页读取全部账号和套餐。
+- 只把安全字段写入 SQLite 的 persons、accounts、packages，并在一个本地事务中更新固定 IP 池的 allocated/available 状态。
+- 读取或本地写入失败会回滚；不调用 confirm，也不调用任何 iKuai 写动作。
+- report_ip_conflicts 只读远端并报告重复 IP、池外真实 IPv4、vpn动态组字段，结果带有启用/停用状态。
+- 冲突 IP 和池外地址只保留报告，不自动释放、回收或重分配；正常的池内 IP 变更可以把旧地址恢复为 available。
+- 不读取或复制 pppuser.csv；密码、Token、Cookie 和登录载荷不落盘。
 
 ## 真实联调记录
 
@@ -111,4 +122,4 @@ PYTHONPATH=src python -m pytest -vv tests
 python -m compileall -q src tests
 ```
 
-当前测试已通过 61 项。Magpie/Codex 真实只读验证已通过健康检查和账号列表读取。
+当前测试已通过 69 项。新增同步测试覆盖分页、多次同步、zhanyf IP 变更、重复/池外 IP、vpn 动态组、停用账号、失败回滚和无密码落盘。Magpie/Codex 真实只读验证已通过健康检查和账号列表读取。
