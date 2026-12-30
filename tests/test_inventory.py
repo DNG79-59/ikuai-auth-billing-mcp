@@ -7,9 +7,10 @@ import pytest
 from ikuai_auth_billing.ikuai_client import IKuaiClient
 from ikuai_auth_billing.storage import SQLiteStore
 from ikuai_auth_billing.tools_readonly import ReadOnlyTools
+from mock_transport import authenticated_transport
 
 
-BASE_URL = "http://192.0.2.1"
+BASE_URL = "https://192.0.2.1"
 SECRET = "inventory-password-must-not-be-stored"
 
 
@@ -56,7 +57,7 @@ def inventory_handler(accounts, packages, seen):
 def make_tools(tmp_path, handler):
     settings = make_settings()
     store = SQLiteStore(tmp_path / "inventory.sqlite3")
-    client = IKuaiClient(settings, transport=httpx.MockTransport(handler))
+    client = IKuaiClient(settings, transport=authenticated_transport(handler))
     return ReadOnlyTools(settings, client, store), store
 
 

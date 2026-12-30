@@ -152,6 +152,32 @@ async def test_expired_session_relogs_once_and_retries_the_action_once():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("target", [TARGET, "https://router.example.test"])
+async def test_all_valid_targets_enable_authenticated_session(target):
+    paths: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path == "/Action/login":
+            return httpx.Response(200, json={"Result": 10000}, headers={"set-cookie": login_cookie()})
+        return httpx.Response(200, json={"Result": 30000, "Data": {"total": 0, "data": []}})
+
+    settings = Settings(
+        base_url=target,
+        username="operator",
+        password="unit-secret",
+        verify_tls=False,
+    )
+    client = IKuaiClient(settings, transport=httpx.MockTransport(handler))
+    try:
+        result = await client.call_read("list_accounts")
+    finally:
+        await client.aclose()
+    assert result["Result"] == 30000
+    assert paths == ["/Action/login", "/Action/call"]
+
+
+@pytest.mark.asyncio
 async def test_missing_credentials_do_not_send_login_or_action():
     paths: list[str] = []
 

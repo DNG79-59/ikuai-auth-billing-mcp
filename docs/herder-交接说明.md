@@ -2,9 +2,9 @@
 
 ## 目标
 
-在唯一目标设备 `https://192.168.216.1` 上，为 agent 提供安全的认证计费操作。
+默认目标设备为 `https://192.168.216.1`，也可通过 `IKUAI_BASE_URL` 指向自定义 iKuai。该变量必须是 HTTPS、包含 hostname/IP，且只能是空路径或 `/`；HTTP、其他路径、query 和 fragment 会被拒绝。可选 `IKUAI_ALLOWED_HOSTS` 使用逗号分隔 hostname/IP 白名单，设置后目标 hostname 必须命中；未设置时允许自定义 HTTPS 主机，但生产环境建议始终配置白名单，避免凭据误发到错误主机。所有合法目标都必须先登录建立会话。
 
-禁止使用其他 iKuai 地址。写操作默认只允许测试账号前缀：
+Magpie 当前目标保持 `https://192.168.216.1`。生产写入开关保持 `IKUAI_ALLOW_PRODUCTION_WRITES=false`。禁止读取 CSV、输出凭据或执行未确认的真实写操作。写操作默认只允许测试账号前缀：
 
 ```text
 mcp-test-20261229-
@@ -122,4 +122,4 @@ PYTHONPATH=src python -m pytest -vv tests
 python -m compileall -q src tests
 ```
 
-当前测试已通过 69 项。新增同步测试覆盖分页、多次同步、zhanyf IP 变更、重复/池外 IP、vpn 动态组、停用账号、失败回滚和无密码落盘。Magpie/Codex 真实只读验证已通过健康检查和账号列表读取。
+当前测试已通过 77 项，并覆盖默认目标、自定义 HTTPS 主机、地址校验、allowed_hosts 和多目标登录会话。Magpie/Codex 真实只读验证已通过健康检查和账号列表读取；本次变更未执行真实 iKuai 写操作，也未读取 CSV。

@@ -25,6 +25,8 @@ C:\Users\NGA79\important\important\work-space\md\ikaui认证计费mcp
 ```text
 PYTHONPATH=C:\Users\NGA79\important\important\work-space\md\ikaui认证计费mcp\src
 IKUAI_BASE_URL=https://192.168.216.1
+# 可选：逗号分隔的 hostname/IP 白名单；生产环境建议配置
+# IKUAI_ALLOWED_HOSTS=192.168.216.1,ikuai.example.internal
 IKUAI_USERNAME=<iKuai 管理用户名>
 IKUAI_PASSWORD=<iKuai 管理密码>
 IKUAI_TLS_VERIFY=false
@@ -32,6 +34,8 @@ IKUAI_FIXED_IP_TYPE=0
 IKUAI_WRITE_USERNAME_PREFIX=mcp-test-20261229-
 IKUAI_ALLOW_PRODUCTION_WRITES=false
 ```
+
+`IKUAI_BASE_URL` 必须是 HTTPS 根地址（hostname/IP 必填，只允许空路径或 `/`），不能带 query 或 fragment；HTTP 会被拒绝。未设置 `IKUAI_ALLOWED_HOSTS` 时允许自定义 HTTPS 主机，设置后必须是逗号分隔白名单中的 hostname/IP。生产环境建议配置 `IKUAI_ALLOWED_HOSTS`，并在重启后核对目标，避免凭据误发。当前 Magpie 默认目标保持 `https://192.168.216.1`，所有目标都会先登录建立认证会话。
 
 `IKUAI_ALLOW_PRODUCTION_WRITES` 默认是 `false`，仅接受严格的 `true` 或 `false`。测试前缀账号在 false 时仍可写；非前缀正式账号只有显式设置为 `true` 才会进入写入流程。清空 `IKUAI_WRITE_USERNAME_PREFIX` 不能绕过 false。启用前必须复核目标身份、变更内容、回滚/人工核查方案和审计风险；开启后仍保留 prepare/confirm、身份复核、allowlist、审计及写后回读。
 
@@ -74,7 +78,7 @@ ikuai_auth_billing.sqlite3
 
 ## 安全限制
 
-- 目标地址固定为 `192.168.216.1`。
+- 默认目标为 `https://192.168.216.1`；自定义目标必须通过 `IKUAI_BASE_URL` 的 HTTPS 校验，生产环境建议同时配置 `IKUAI_ALLOWED_HOSTS`。
 - 写操作默认只允许 `mcp-test-20261229-` 前缀账号；正式账号必须显式开启 `IKUAI_ALLOW_PRODUCTION_WRITES=true`。
 - confirm 操作才会执行写入。
 - 未确认动作返回 `interface_action_pending`。

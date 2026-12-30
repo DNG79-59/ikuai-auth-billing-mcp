@@ -105,7 +105,9 @@ class IKuaiClient:
         )
         self._authenticated = False
         self._login_lock = asyncio.Lock()
-        self._requires_login = settings.base_url.rstrip("/").casefold() == "https://192.168.216.1"
+        # Every validated iKuai target requires an authenticated session.
+        # Settings guarantees the URL is HTTPS and has a valid hostname.
+        self._requires_login = True
 
     async def aclose(self) -> None:
         await self._client.aclose()

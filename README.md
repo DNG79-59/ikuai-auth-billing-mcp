@@ -1,10 +1,14 @@
 ﻿# iKuai 认证计费 MCP
 
-面向 iKuai 认证计费日常操作的 MCP。唯一目标设备是：
+面向 iKuai 认证计费日常操作的 MCP。默认目标设备是：
 
 ```text
 https://192.168.216.1
 ```
+
+目标地址由 `IKUAI_BASE_URL` 配置，必须是 HTTPS、必须包含 hostname/IP，且只能使用空路径或 `/`；HTTP、其他路径、query 参数和 fragment 都会被拒绝。可选的 `IKUAI_ALLOWED_HOSTS` 是逗号分隔的 hostname/IP 白名单；设置后，`IKUAI_BASE_URL` 的 hostname 必须命中白名单。未设置白名单时允许自定义 HTTPS 主机，但生产环境强烈建议配置白名单，避免误连错误或不受信任的 iKuai。
+
+Magpie 当前生产目标仍是 `https://192.168.216.1`；生产写入开关仍保持 `IKUAI_ALLOW_PRODUCTION_WRITES=false`。
 
 MCP 不读取、复制或输出 `pppuser.csv`，不把密码、Token、Cookie 或管理员凭据写入代码、SQLite、日志和审计记录。
 
@@ -13,7 +17,7 @@ MCP 不读取、复制或输出 `pppuser.csv`，不把密码、Token、Cookie �
 当前版本已经完成并通过：
 
 ```text
-69 passed
+77 passed
 compileall passed
 ```
 
@@ -53,6 +57,8 @@ python -m ikuai_auth_billing.server
 
 ```text
 IKUAI_BASE_URL=https://192.168.216.1
+# 可选：仅允许目标 hostname 命中此逗号分隔白名单；生产环境建议配置
+# IKUAI_ALLOWED_HOSTS=192.168.216.1,ikuai.example.internal
 IKUAI_USERNAME=<iKuai 管理用户名>
 IKUAI_PASSWORD=<iKuai 管理密码>
 IKUAI_TLS_VERIFY=false
@@ -66,7 +72,7 @@ PYTHONPATH=<项目的 src 目录>
 
 `IKUAI_TLS_VERIFY=false` 是因为当前 iKuai 管理证书按 IP 访问时无法通过 Python 的主机名校验；仅建议在受控内网使用。不要把真实凭据提交到仓库。
 
-代码会强制校验 `IKUAI_BASE_URL` 必须是 `https://192.168.216.1`，不能只靠改环境变量连接其他设备。
+代码会强制校验 `IKUAI_BASE_URL` 为合法 HTTPS 根地址，并按 `IKUAI_ALLOWED_HOSTS`（若设置）限制 hostname。所有合法目标都会先调用 `/Action/login` 建立认证会话；不能只靠改地址绕过登录。自定义地址可能导致凭据发送到错误设备，生产环境请固定配置白名单并核对 TLS 信任设置。
 
 ## 登录会话
 

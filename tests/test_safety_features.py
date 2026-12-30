@@ -7,9 +7,10 @@ from ikuai_auth_billing.config import ConfigurationError, Settings, load_setting
 from ikuai_auth_billing.server import build_server
 from ikuai_auth_billing.ikuai_client import IKuaiClient
 from ikuai_auth_billing.tools_readonly import ReadOnlyTools
+from mock_transport import authenticated_transport
 
 
-BASE_URL = "http://192.0.2.1"
+BASE_URL = "https://192.0.2.1"
 
 
 def settings(*, allow_production_writes: bool = True, write_username_prefix: str | None = "mcp-test-20261229-"):
@@ -32,7 +33,7 @@ def test_only_configured_test_prefix_is_allowed_for_real_write_workflows():
 
 
 def client_for(handler):
-    return IKuaiClient(settings(), transport=httpx.MockTransport(handler))
+    return IKuaiClient(settings(), transport=authenticated_transport(handler))
 
 
 def test_production_write_gate_is_explicit_and_prefix_remains_allowed():
@@ -258,10 +259,36 @@ async def test_fixed_ip_preview_validates_pool_without_binding():
     assert valid["plan"]["pool_end"] == "192.168.220.62"
 
 
-def test_production_configuration_requires_correct_https_target(monkeypatch):
-    monkeypatch.setenv("IKUAI_BASE_URL", "https://192.168.216.2")
-    with pytest.raises(ConfigurationError, match="192.168.216.1"):
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "http://192.168.216.2",
+        "https:///missing-host",
+        "https://192.168.216.2/path",
+        "https://192.168.216.2/?mode=debug",
+        "https://192.168.216.2/#fragment",
+    ],
+)
+def test_base_url_rejects_insecure_or_ambiguous_targets(monkeypatch, base_url):
+    monkeypatch.setenv("IKUAI_BASE_URL", base_url)
+    with pytest.raises(ConfigurationError):
         load_settings()
+
+
+def test_base_url_accepts_default_and_custom_https_hosts(monkeypatch):
+    monkeypatch.setenv("IKUAI_BASE_URL", "https://192.168.216.1")
+    assert load_settings().base_url == "https://192.168.216.1"
+    monkeypatch.setenv("IKUAI_BASE_URL", "https://ikuai.example.test/")
+    assert load_settings().base_url == "https://ikuai.example.test"
+
+
+def test_allowed_hosts_rejects_and_accepts_custom_host(monkeypatch):
+    monkeypatch.setenv("IKUAI_BASE_URL", "https://ikuai.example.test")
+    monkeypatch.setenv("IKUAI_ALLOWED_HOSTS", "192.168.216.1, trusted.example.test")
+    with pytest.raises(ConfigurationError, match="白名单"):
+        load_settings()
+    monkeypatch.setenv("IKUAI_BASE_URL", "https://trusted.example.test")
+    assert load_settings().base_url == "https://trusted.example.test"
 
 
 def test_mcp_registers_new_tools_without_needing_runtime_credentials(monkeypatch):

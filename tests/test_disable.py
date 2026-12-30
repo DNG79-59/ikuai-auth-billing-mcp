@@ -6,9 +6,10 @@ import pytest
 from ikuai_auth_billing.config import Settings
 from ikuai_auth_billing.ikuai_client import IKuaiClient, WRITE_ACTIONS
 from ikuai_auth_billing.tools_readonly import ReadOnlyTools
+from mock_transport import authenticated_transport
 
 
-BASE_URL = "http://192.0.2.1"
+BASE_URL = "https://192.0.2.1"
 
 
 def make_settings(*, allow_production_writes: bool = True):
@@ -26,7 +27,7 @@ async def test_disable_allowlist_and_exact_down_payload():
         seen.append(json.loads(request.content))
         return httpx.Response(200, json={"Result": 30000})
 
-    client = IKuaiClient(make_settings(), transport=httpx.MockTransport(handler))
+    client = IKuaiClient(make_settings(), transport=authenticated_transport(handler))
     try:
         result = await client.call_write("pppuser_down", payload={"param": {"id": "1"}})
         rejected = await client.call_write("pppuser_down", payload={"param": {"id": "1", "username": "bad"}})
@@ -46,7 +47,7 @@ async def test_prepare_disable_name_ambiguous_and_not_found():
             {"id": 2, "username": "b", "name": "同名"},
         ]}})
 
-    tools = ReadOnlyTools(make_settings(), IKuaiClient(make_settings(), transport=httpx.MockTransport(handler)))
+    tools = ReadOnlyTools(make_settings(), IKuaiClient(make_settings(), transport=authenticated_transport(handler)))
     try:
         ambiguous = await tools.prepare_disable_account(name="同名")
         missing = await tools.prepare_disable_account(username="missing")
@@ -70,7 +71,7 @@ async def test_disable_confirm_rechecks_identity_readback_and_duplicate_no_down(
         accounts[0]["enabled"] = "no"
         return httpx.Response(200, json={"Result": 30000})
 
-    tools = ReadOnlyTools(make_settings(), IKuaiClient(make_settings(), transport=httpx.MockTransport(handler)))
+    tools = ReadOnlyTools(make_settings(), IKuaiClient(make_settings(), transport=authenticated_transport(handler)))
     try:
         preview = await tools.prepare_disable_account(username="test-user")
         confirmed = await tools.confirm_disable_account(preview["plan"]["preview_id"])
@@ -96,7 +97,7 @@ async def test_disable_write_exception_is_redacted():
             return httpx.Response(200, json={"Result": 30000, "Data": {"total": 1, "data": [{"id": 1, "username": "safe", "name": "安全", "enabled": "yes"}]}})
         raise RuntimeError("request had password=secret")
 
-    tools = ReadOnlyTools(make_settings(), IKuaiClient(make_settings(), transport=httpx.MockTransport(handler)))
+    tools = ReadOnlyTools(make_settings(), IKuaiClient(make_settings(), transport=authenticated_transport(handler)))
     try:
         preview = await tools.prepare_disable_account(username="safe")
         result = await tools.confirm_disable_account(preview["plan"]["preview_id"])
@@ -115,7 +116,7 @@ async def test_disable_confirm_identity_change_blocks_write():
         calls.append(payload)
         return httpx.Response(200, json={"Result": 30000, "Data": {"total": 1, "data": [{"id": 2, "username": "safe", "name": "换人", "enabled": "yes"}]}})
 
-    tools = ReadOnlyTools(make_settings(), IKuaiClient(make_settings(), transport=httpx.MockTransport(handler)))
+    tools = ReadOnlyTools(make_settings(), IKuaiClient(make_settings(), transport=authenticated_transport(handler)))
     try:
         # First response is the prepare lookup; second is the confirm re-check.
         async def changing_handler(request):
@@ -127,7 +128,7 @@ async def test_disable_confirm_identity_change_blocks_write():
                 data = [{"id": 2, "username": "safe", "name": "换人", "enabled": "yes"}]
             return httpx.Response(200, json={"Result": 30000, "Data": {"total": 1, "data": data}})
         await tools.close()
-        tools = ReadOnlyTools(make_settings(), IKuaiClient(make_settings(), transport=httpx.MockTransport(changing_handler)))
+        tools = ReadOnlyTools(make_settings(), IKuaiClient(make_settings(), transport=authenticated_transport(changing_handler)))
         preview = await tools.prepare_disable_account(username="safe")
         result = await tools.confirm_disable_account(preview["plan"]["preview_id"])
     finally:

@@ -7,11 +7,12 @@ from ikuai_auth_billing.config import Settings
 from ikuai_auth_billing.ikuai_client import IKuaiClient
 from ikuai_auth_billing.storage import SQLiteStore
 from ikuai_auth_billing.tools_readonly import ReadOnlyTools
+from mock_transport import authenticated_transport
 
 
 def settings(db_path=None, *, allow_production_writes: bool = True):
     return Settings(
-        base_url="http://192.0.2.1", username="operator", password="placeholder",
+        base_url="https://192.0.2.1", username="operator", password="placeholder",
         database_path=db_path, allow_production_writes=allow_production_writes,
     )
 
@@ -30,7 +31,7 @@ async def test_mock_normal_pagination_and_duplicate_conflict():
             rows = [{"id": 2, "username": "bob", "name": "Bob"}]
         return httpx.Response(200, json={"Result": 30000, "Data": {"total": 2, "data": rows}})
 
-    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=httpx.MockTransport(handler)))
+    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=authenticated_transport(handler)))
     try:
         page = await tools.search_accounts()
         duplicate = await tools.prepare_open_account("Alice", "new-user")
@@ -55,7 +56,7 @@ async def test_mock_partial_failure_and_writeback_verification_failure():
             return httpx.Response(200, json={"Result": 50001, "ErrMsg": "billing failed"})
         return httpx.Response(200, json={"Result": 30000})
 
-    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=httpx.MockTransport(handler)))
+    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=authenticated_transport(handler)))
     try:
         preview = await tools.prepare_open_account("New Person", "new-user", "secret-placeholder", "fixed", "192.168.220.2")
         result = await tools.confirm_open_account(preview["plan"]["preview_id"])
@@ -71,7 +72,7 @@ async def test_timeout_is_safe_and_repeat_confirmation_is_conflict():
     async def timeout(request):
         raise httpx.ReadTimeout("secret timeout detail", request=request)
 
-    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=httpx.MockTransport(timeout)))
+    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=authenticated_transport(timeout)))
     try:
         result = await tools.list_accounts()
     finally:
@@ -97,7 +98,7 @@ async def test_timeout_is_safe_and_repeat_confirmation_is_conflict():
         return httpx.Response(200, json={"Result": 30000})
 
 
-    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=httpx.MockTransport(account)))
+    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=authenticated_transport(account)))
     try:
         preview = await tools.prepare_renew_account(username="alice", days=30, renewal_rule="from_now")
         first = await tools.confirm_renew_account(preview["plan"]["preview_id"])
@@ -145,7 +146,7 @@ async def test_fixed_ip_and_dynamic_conversion_remain_pending_without_unknown_ht
         return httpx.Response(200, json={"Result": 30000, "Data": {"total": 1, "data": [account_state]}})
 
     store = SQLiteStore(tmp_path / "state.sqlite3")
-    client = IKuaiClient(settings(), transport=httpx.MockTransport(handler))
+    client = IKuaiClient(settings(), transport=authenticated_transport(handler))
     tools = ReadOnlyTools(settings(), client, store=store)
     try:
         fixed = await tools.prepare_allocate_fixed_ip(username="dynamic")

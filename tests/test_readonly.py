@@ -9,9 +9,10 @@ from ikuai_auth_billing.config import ConfigurationError, Settings, load_setting
 from ikuai_auth_billing.ikuai_client import IKuaiClient, READ_ACTIONS, redact_sensitive
 from ikuai_auth_billing.ip_pool import generate_ip_pool
 from ikuai_auth_billing.tools_readonly import ReadOnlyTools, filter_expiring_accounts
+from mock_transport import authenticated_transport
 
 
-BASE_URL = "http://192.0.2.1"
+BASE_URL = "https://192.0.2.1"
 
 
 def make_settings(*, allow_production_writes: bool = True, write_username_prefix: str | None = "mcp-test-20261229-") -> Settings:
@@ -25,7 +26,7 @@ def make_settings(*, allow_production_writes: bool = True, write_username_prefix
 
 
 def make_client(handler):
-    return IKuaiClient(make_settings(), transport=httpx.MockTransport(handler))
+    return IKuaiClient(make_settings(), transport=authenticated_transport(handler))
 
 
 def test_default_ip_pool():

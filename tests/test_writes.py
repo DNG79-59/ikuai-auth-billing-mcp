@@ -6,9 +6,10 @@ import pytest
 from ikuai_auth_billing.config import Settings
 from ikuai_auth_billing.ikuai_client import IKuaiClient, WRITE_ACTIONS
 from ikuai_auth_billing.tools_readonly import ReadOnlyTools
+from mock_transport import authenticated_transport
 
 
-BASE_URL = "http://192.0.2.1"
+BASE_URL = "https://192.0.2.1"
 PLACEHOLDER_PASSWORD = "<password-placeholder>"
 
 
@@ -29,7 +30,7 @@ async def test_write_allowlist_and_exact_payload_without_password_echo():
         seen.append(json.loads(request.content))
         return httpx.Response(200, json={"Result": 30000, "Data": {"data": []}})
 
-    client = IKuaiClient(settings(), transport=httpx.MockTransport(handler))
+    client = IKuaiClient(settings(), transport=authenticated_transport(handler))
     try:
         result = await client.call_write("pppuser_add", payload={"func_name": "evil", "action": "delete"})
         assert result["status"] == "validation_error"
@@ -66,7 +67,7 @@ async def test_edit_allowlist_requires_complete_captured_account_object_and_reda
         "pppoev6_wan": "", "start_time": 1700000000, "create_time": "",
         "expires": 1893456000, "feemoney": 0,
     }
-    client = IKuaiClient(settings(), transport=httpx.MockTransport(handler))
+    client = IKuaiClient(settings(), transport=authenticated_transport(handler))
     try:
         result = await client.call_write("pppuser_edit", payload={"param": params})
         rejected = await client.call_write("pppuser_edit", payload={"param": {**params, "unexpected": 1}})
@@ -94,7 +95,7 @@ async def test_confirm_create_paylog_and_readback_exactly():
             accounts.append({"username": "new-user", "name": "Test", "ip_addr": "192.168.220.30", "enabled": "yes"})
         return httpx.Response(200, json={"Result": 30000, "Data": {"data": []}})
 
-    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=httpx.MockTransport(handler)))
+    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=authenticated_transport(handler)))
     try:
         preview = await tools.prepare_open_account("Test", "new-user", PLACEHOLDER_PASSWORD, "fixed", "192.168.220.30", remark="remark")
         result = await tools.confirm_open_account(preview["plan"]["preview_id"])
@@ -121,7 +122,7 @@ async def test_paylog_failure_is_partial_and_does_not_retry_add():
             return httpx.Response(200, json={"Result": 50001, "ErrMsg": "secret failure"})
         return httpx.Response(200, json={"Result": 30000, "Data": {"data": []}})
 
-    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=httpx.MockTransport(handler)))
+    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=authenticated_transport(handler)))
     try:
         preview = await tools.prepare_open_account("Test", "new-user", PLACEHOLDER_PASSWORD, "fixed", "192.168.220.30")
         result = await tools.confirm_open_account(preview["plan"]["preview_id"])
@@ -138,7 +139,7 @@ async def test_dynamic_mode_pending_and_fixed_range_validation():
     async def handler(request):
         return httpx.Response(200, json={"Result": 30000, "Data": {"total": 0, "data": []}})
 
-    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=httpx.MockTransport(handler)))
+    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=authenticated_transport(handler)))
     try:
         dynamic = await tools.prepare_open_account("Test", "dynamic-user")
         pending = await tools.confirm_open_account(dynamic["plan"]["preview_id"])
@@ -160,7 +161,7 @@ async def test_write_exception_is_redacted():
             return httpx.Response(200, json={"Result": 30000, "Data": {"total": 0, "data": []}})
         raise RuntimeError("request contained " + PLACEHOLDER_PASSWORD)
 
-    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=httpx.MockTransport(handler)))
+    tools = ReadOnlyTools(settings(), IKuaiClient(settings(), transport=authenticated_transport(handler)))
     try:
         preview = await tools.prepare_open_account("Test", "new-user", PLACEHOLDER_PASSWORD, "fixed", "192.168.220.30")
         result = await tools.confirm_open_account(preview["plan"]["preview_id"])
